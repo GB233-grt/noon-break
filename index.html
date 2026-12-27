@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>午休</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+
+  body {
+    background: #0a0d11;
+    background-image: radial-gradient(ellipse 120% 80% at 50% 0%, #12181f 0%, #0a0d11 65%);
+    color: #6f7f8f;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #clock {
+    font-size: clamp(3.2rem, 16vw, 13rem);
+    font-weight: 200;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+    color: #7e8f9e;
+    text-shadow: 0 0 60px rgba(90, 120, 150, 0.15);
+  }
+
+  #date {
+    margin-top: 1.2em;
+    font-size: clamp(0.72rem, 1.4vw, 0.95rem);
+    letter-spacing: 0.4em;
+    color: #465360;
+  }
+
+  #note {
+    margin-top: 2.6em;
+    font-size: clamp(0.95rem, 2.1vw, 1.4rem);
+    letter-spacing: 0.28em;
+    color: #5a6875;
+    white-space: nowrap;
+  }
+
+  #controls {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    opacity: 0.55;
+    transition: opacity 0.4s;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: calc(100vw - 36px);
+  }
+
+  #controls:hover { opacity: 1; }
+
+  select, button, .chk {
+    font: inherit;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: #6b7a88;
+    background: rgba(10, 13, 17, 0.7);
+    border: 1px solid rgba(110, 130, 150, 0.25);
+    border-radius: 4px;
+    padding: 6px 10px;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s;
+  }
+
+  select:hover, button:hover, .chk:hover {
+    color: #93a4b3;
+    border-color: rgba(110, 130, 150, 0.5);
+  }
+
+  .chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .chk input { accent-color: #6b7a88; cursor: pointer; }
+
+  input[type="range"] {
+    width: 76px;
+    height: 2px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: rgba(110, 130, 150, 0.25);
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #6b7a88;
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+    border: none;
+    border-radius: 50%;
+    background: #6b7a88;
+  }
+
+  /* ---------- 录音面板 ---------- */
+  #recPanel {
+    position: fixed;
+    left: 18px;
+    bottom: 18px;
+    max-width: min(320px, calc(100vw - 36px));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    opacity: 0.55;
+    transition: opacity 0.4s;
+  }
+
+  #recPanel:hover { opacity: 1; }
+
+  #recStatus {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: #6b7a88;
+    padding: 6px 10px;
+    border: 1px solid rgba(110, 130, 150, 0.25);
+    border-radius: 4px;
+    background: rgba(10, 13, 17, 0.7);
+  }
+
+  #recStatus.recording { color: #c98a8a; border-color: rgba(201, 138, 138, 0.45); }
+  #recStatus.recording::before { content: "● "; }
+
+  .recBtns { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  #recList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 42vh;
+    overflow-y: auto;
+  }
+
+  .recItem {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #6b7a88;
+    background: rgba(10, 13, 17, 0.7);
+    border: 1px solid rgba(110, 130, 150, 0.2);
+    border-radius: 4px;
+    padding: 5px 8px;
+  }
+
+  .recItem audio { height: 26px; flex: 1; min-width: 100px; }
+  .recItem a { color: #7e8f9e; text-decoration: none; white-space: nowrap; }
+  .recItem a:hover { color: #a8b8c8; }
+  .recItem .del { padding: 3px 7px; line-height: 1; }
+</style>
+</head>
+<body>
+
+  <div id="clock">--:--:--</div>
+  <div id="date"></div>
+  <div id="note">上厕所的请自行写本子上</div>
+
+  <div id="controls">
+    <select id="soundSelect" aria-label="环境音">
+      <option value="rain" selected>雨声</option>
+      <option value="stream">溪流</option>
+      <option value="ocean">海浪</option>
+      <option value="wind">微风</option>
+      <option value="brown">沉闷底噪</option>
+    </select>
+    <input id="volume" type="range" min="0" max="1" step="0.01" value="0.4" aria-label="音量">
+    <button id="soundBtn">开启雨声</button>
+    <button id="fullBtn">全屏</button>
+  </div>
+
+  <div id="recPanel">
+    <div id="recStatus">未录音</div>
+    <div class="recBtns">
+      <button id="recBtn">开始录音</button>
+      <label class="chk"><input type="checkbox" id="autoRec"> 自动录音</label>
+    </div>
+    <div id="recList"></div>
+  </div>
+
+<script>
+(() => {
+  /* ---------- 时钟 ---------- */
+  const clockEl = document.getElementById('clock');
+  const dateEl  = document.getElementById('date');
+  const WEEK = ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
+  const pad = n => String(n).padStart(2, '0');
+
+  function tick() {
+    const d = new Date();
+    clockEl.textContent = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+    dateEl.textContent = d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日　' + WEEK[d.getDay()];
+    setTimeout(tick, 1000 - (Date.now() % 1000) + 10);
+  }
+  tick();
+
+  /* ---------- 音频基础 ---------- */
+  let ctx = null;
+  let active = null;
+  let playing = false;
+  let playRequested = false;
+  let stopTimer = null;
+
+  const soundSelect = document.getElementById('soundSelect');
+  const soundBtn = document.getElementById('soundBtn');
+  const volumeEl = document.getElementById('volume');
+
+  const LABELS = {
+    rain: '雨声',
+    stream: '溪流',
+    ocean: '海浪',
+    wind: '微风',
+    brown: '沉闷底噪'
+  };
+
+  function getCtx() {
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  }
+
+  function makeWhiteBuffer(ac, seconds = 6) {
+    const len = Math.floor(ac.sampleRate * seconds);
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    let sum = 0;
+    for (let i = 0; i < len; i++) {
+      const v = Math.random() * 2 - 1;
+      data[i] = v;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / len) || 1e-6;
+    const norm = 0.28 / rms;
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.max(-1, Math.min(1, data[i] * norm));
+    }
+    return buf;
+  }
+
+  function makeBrownBuffer(ac, seconds = 6) {
+    const len = Math.floor(ac.sampleRate * seconds);
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    let last = 0;
+    let sum = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.02 * white) / 1.02;
+      const v = last * 3.5;
+      data[i] = v;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / len) || 1e-6;
+    const norm = 0.25 / rms;
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.max(-1, Math.min(1, data[i] * norm));
+    }
+    return buf;
+  }
+
+  let whiteBuffer = null;
+  let brownBuffer = null;
+
+  function getWhite(ac) {
+    if (!whiteBuffer) whiteBuffer = makeWhiteBuffer(ac);
+    return whiteBuffer;
+  }
+
+  function getBrown(ac) {
+    if (!brownBuffer) brownBuffer = makeBrownBuffer(ac);
+    return brownBuffer;
+  }
+
+  function makeSource(ac, buffer) {
+    const src = ac.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    return src;
+  }
+
+  function makeLfo(ac, freq, depth, target) {
+    const osc = ac.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    const g = ac.createGain();
+    g.gain.value = depth;
+    osc.connect(g);
+    g.connect(target);
+    osc.start();
+    return { osc, g };
+  }
+
+  /* ---------- 各种环境音 ---------- */
+  function buildRain(ac, out) {
+    const sources = [];
+    const nodes = [];
+
+    const src1 = makeSource(ac, getWhite(ac));
+    const hp = ac.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 350; hp.Q.value = 0.5;
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 7000; lp.Q.value = 0.4;
+    const g1 = ac.createGain();
+    g1.gain.value = 0.30;
+
+    src1.connect(hp); hp.connect(lp); lp.connect(g1); g1.connect(out);
+    src1.start();
+    sources.push(src1); nodes.push(hp, lp, g1);
+
+    const src2 = makeSource(ac, getWhite(ac));
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 2600; bp.Q.value = 0.8;
+    const g2 = ac.createGain();
+    g2.gain.value = 0.12;
+
+    src2.connect(bp); bp.connect(g2); g2.connect(out);
+    src2.start();
+    sources.push(src2); nodes.push(bp, g2);
+
+    const lfo = makeLfo(ac, 0.09, 0.06, g1.gain);
+    sources.push(lfo.osc); nodes.push(lfo.g, lfo.osc);
+
+    return { sources, nodes };
+  }
+
+  function buildStream(ac, out) {
+    const sources = [];
+    const nodes = [];
+
+    const src1 = makeSource(ac, getWhite(ac));
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 1100; bp.Q.value = 0.6;
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 4500; lp.Q.value = 0.4;
+    const g1 = ac.createGain();
+    g1.gain.value = 0.26;
+
+    src1.connect(bp); bp.connect(lp); lp.connect(g1); g1.connect(out);
+    src1.start();
+    sources.push(src1); nodes.push(bp, lp, g1);
+
+    const src2 = makeSource(ac, getWhite(ac));
+    const bp2 = ac.createBiquadFilter();
+    bp2.type = 'bandpass'; bp2.frequency.value = 2800; bp2.Q.value = 0.8;
+    const g2 = ac.createGain();
+    g2.gain.value = 0.10;
+
+    src2.connect(bp2); bp2.connect(g2); g2.connect(out);
+    src2.start();
+    sources.push(src2); nodes.push(bp2, g2);
+
+    const lfoFreq = makeLfo(ac, 0.16, 550, bp.frequency);
+    const lfoGain = makeLfo(ac, 0.23, 0.05, g1.gain);
+    sources.push(lfoFreq.osc, lfoGain.osc);
+    nodes.push(lfoFreq.g, lfoGain.g, lfoFreq.osc, lfoGain.osc);
+
+    return { sources, nodes };
+  }
+
+  function buildOcean(ac, out) {
+    const sources = [];
+    const nodes = [];
+
+    const src = makeSource(ac, getBrown(ac));
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 600; lp.Q.value = 0.3;
+    const env = ac.createGain();
+    env.gain.value = 0.28;
+
+    src.connect(lp); lp.connect(env); env.connect(out);
+    src.start();
+    sources.push(src); nodes.push(lp, env);
+
+    const lfo = ac.createOscillator();
+    lfo.type = 'sine'; lfo.frequency.value = 0.07;
+    const lfoGain = ac.createGain();
+    lfoGain.gain.value = 0.22;
+    lfo.connect(lfoGain); lfoGain.connect(env.gain);
+    lfo.start();
+    sources.push(lfo); nodes.push(lfoGain, lfo);
+
+    const srcHi = makeSource(ac, getWhite(ac));
+    const hp = ac.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 1200; hp.Q.value = 0.4;
+    const lpHi = ac.createBiquadFilter();
+    lpHi.type = 'lowpass'; lpHi.frequency.value = 6000; lpHi.Q.value = 0.3;
+    const gHi = ac.createGain();
+    gHi.gain.value = 0.03;
+
+    srcHi.connect(hp); hp.connect(lpHi); lpHi.connect(gHi); gHi.connect(out);
+    srcHi.start();
+    sources.push(srcHi); nodes.push(hp, lpHi, gHi);
+
+    const lfoHi = ac.createGain();
+    lfoHi.gain.value = 0.02;
+    lfo.connect(lfoHi); lfoHi.connect(gHi.gain);
+    nodes.push(lfoHi);
+
+    return { sources, nodes };
+  }
+
+  function buildWind(ac, out) {
+    const sources = [];
+    const nodes = [];
+
+    const src = makeSource(ac, getWhite(ac));
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 420; bp.Q.value = 0.5;
+    const g = ac.createGain();
+    g.gain.value = 0.28;
+
+    src.connect(bp); bp.connect(g); g.connect(out);
+    src.start();
+    sources.push(src); nodes.push(bp, g);
+
+    const lfoFreq = makeLfo(ac, 0.07, 180, bp.frequency);
+    const lfoGain = makeLfo(ac, 0.11, 0.12, g.gain);
+    sources.push(lfoFreq.osc, lfoGain.osc);
+    nodes.push(lfoFreq.g, lfoGain.g, lfoFreq.osc, lfoGain.osc);
+
+    return { sources, nodes };
+  }
+
+  function buildBrown(ac, out) {
+    const sources = [];
+    const nodes = [];
+
+    const src = makeSource(ac, getBrown(ac));
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 700; lp.Q.value = 0.3;
+    const g = ac.createGain();
+    g.gain.value = 0.35;
+
+    src.connect(lp); lp.connect(g); g.connect(out);
+    src.start();
+    sources.push(src); nodes.push(lp, g);
+
+    return { sources, nodes };
+  }
+
+  const BUILDERS = {
+    rain: buildRain,
+    stream: buildStream,
+    ocean: buildOcean,
+    wind: buildWind,
+    brown: buildBrown
+  };
+
+  /* ---------- 播放控制 ---------- */
+  function updateButton() {
+    if (playing) {
+      soundBtn.textContent = '停止背景音';
+    } else {
+      soundBtn.textContent = '开启' + LABELS[soundSelect.value];
+    }
+  }
+
+  function startSound(type) {
+    const ac = getCtx();
+    const out = ac.createGain();
+    out.gain.value = 0;
+    out.connect(ac.destination);
+
+    const built = BUILDERS[type](ac, out);
+    active = { master: out, sources: built.sources, nodes: built.nodes };
+    playing = true;
+    playRequested = true;
+
+    const target = parseFloat(volumeEl.value) * 0.65;
+    const t = ac.currentTime;
+    out.gain.setValueAtTime(0, t);
+    out.gain.linearRampToValueAtTime(target, t + 1.6);
+
+    updateButton();
+  }
+
+  function stopSound(fade = 0.5, cb) {
+    if (!active) {
+      playing = false;
+      updateButton();
+      cb && cb();
+      return;
+    }
+
+    const a = active;
+    active = null;
+    playing = false;
+
+    const ac = ctx;
+    const t = ac.currentTime;
+    a.master.gain.cancelScheduledValues(t);
+    a.master.gain.setValueAtTime(a.master.gain.value, t);
+    a.master.gain.linearRampToValueAtTime(0, t + fade);
+
+    clearTimeout(stopTimer);
+    stopTimer = setTimeout(() => {
+      a.sources.forEach(s => { try { s.stop(); } catch (e) {} });
+      a.nodes.forEach(n => { try { n.disconnect(); } catch (e) {} });
+      try { a.master.disconnect(); } catch (e) {}
+      updateButton();
+      cb && cb();
+    }, fade * 1000 + 80);
+
+    updateButton();
+  }
+
+  soundSelect.addEventListener('change', () => {
+    updateButton();
+    if (playing) {
+      stopSound(0.35, () => {
+        if (playRequested) startSound(soundSelect.value);
+      });
+    }
+  });
+
+  volumeEl.addEventListener('input', () => {
+    if (!active || !ctx) return;
+    const target = parseFloat(volumeEl.value) * 0.65;
+    active.master.gain.setTargetAtTime(target, ctx.currentTime, 0.12);
+  });
+
+  /* ---------- 录音 ---------- */
+  const recBtn = document.getElementById('recBtn');
+  const autoRec = document.getElementById('autoRec');
+  const recStatus = document.getElementById('recStatus');
+  const recList = document.getElementById('recList');
+
+  let mediaStream = null;
+  let recorder = null;
+  let recChunks = [];
+  let recStartTime = 0;
+  let recTimer = null;
+
+  function pickMime() {
+    if (!window.MediaRecorder) return null;
+    const cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    for (const c of cands) {
+      if (MediaRecorder.isTypeSupported(c)) return c;
+    }
+    return '';
+  }
+
+  function setRecStatus(text, recording) {
+    recStatus.textContent = text;
+    recStatus.classList.toggle('recording', !!recording);
+  }
+
+  function updateRecStatus() {
+    if (!recorder) return;
+    const s = Math.floor((Date.now() - recStartTime) / 1000);
+    setRecStatus('录音中 ' + pad(Math.floor(s / 60)) + ':' + pad(s % 60), true);
+  }
+
+  async function startRecording() {
+    if (recorder) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setRecStatus('此浏览器不支持录音');
+      return;
+    }
+    setRecStatus('请求麦克风…');
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      setRecStatus('无法访问麦克风（请允许权限）');
+      return;
+    }
+
+    const mime = pickMime();
+    try {
+      recorder = mime === null
+        ? new MediaRecorder(mediaStream)
+        : new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+    } catch (e) {
+      try { recorder = new MediaRecorder(mediaStream); }
+      catch (e2) {
+        setRecStatus('此浏览器无法录音');
+        mediaStream.getTracks().forEach(t => t.stop());
+        mediaStream = null;
+        return;
+      }
+    }
+
+    recChunks = [];
+    const localRec = recorder;
+    localRec.ondataavailable = e => {
+      if (e.data && e.data.size) recChunks.push(e.data);
+    };
+    localRec.onstop = () => {
+      const type = localRec.mimeType || 'audio/webm';
+      const blob = new Blob(recChunks, { type });
+      recChunks = [];
+      const dur = (Date.now() - recStartTime) / 1000;
+
+      if (mediaStream) {
+        mediaStream.getTracks().forEach(t => t.stop());
+        mediaStream = null;
+      }
+      clearInterval(recTimer);
+      recTimer = null;
+      recorder = null;
+
+      if (blob.size > 0) addRecording(blob, dur);
+
+      recBtn.textContent = '开始录音';
+      setRecStatus('未录音');
+    };
+
+    recStartTime = Date.now();
+    localRec.start(1000);
+    recBtn.textContent = '停止录音';
+    recTimer = setInterval(updateRecStatus, 250);
+    updateRecStatus();
+  }
+
+  function stopRecording() {
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    }
+  }
+
+  function addRecording(blob, dur) {
+    const url = URL.createObjectURL(blob);
+    const ext = blob.type.includes('mp4') ? 'm4a'
+              : blob.type.includes('ogg') ? 'ogg' : 'webm';
+    const d = new Date();
+    const stamp = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+
+    const item = document.createElement('div');
+    item.className = 'recItem';
+
+    const name = document.createElement('span');
+    name.textContent = stamp + ' · ' + Math.round(dur) + 's';
+
+    const audio = document.createElement('audio');
+    audio.controls = true;
+    audio.src = url;
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '午休录音-' + stamp + '.' + ext;
+    link.textContent = '下载';
+
+    const del = document.createElement('button');
+    del.className = 'del';
+    del.textContent = '×';
+    del.addEventListener('click', () => {
+      URL.revokeObjectURL(url);
+      item.remove();
+    });
+
+    item.append(name, audio, link, del);
+    recList.prepend(item);
+  }
+
+  recBtn.addEventListener('click', () => {
+    if (recorder) stopRecording();
+    else startRecording();
+  });
+
+  /* ---------- 背景音按钮（同时联动自动录音） ---------- */
+  soundBtn.addEventListener('click', () => {
+    if (playing) {
+      playRequested = false;
+      stopSound(0.5);
+      if (autoRec.checked && recorder) stopRecording();
+    } else {
+      playRequested = true;
+      startSound(soundSelect.value);
+      if (autoRec.checked && !recorder) startRecording();
+    }
+  });
+
+  /* ---------- 全屏 ---------- */
+  const fullBtn = document.getElementById('fullBtn');
+  fullBtn.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.();
+    } else {
+      document.exitFullscreen?.();
+    }
+  });
+
+  updateButton();
+})();
+</script>
+</body>
+</html>
