@@ -125,7 +125,7 @@
     position: fixed;
     left: 18px;
     bottom: 18px;
-    max-width: min(320px, calc(100vw - 36px));
+    max-width: min(340px, calc(100vw - 36px));
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -148,7 +148,55 @@
   #recStatus.recording { color: #c98a8a; border-color: rgba(201, 138, 138, 0.45); }
   #recStatus.recording::before { content: "● "; }
 
-  .recBtns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .recBtns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+  /* ---------- 分贝显示 ---------- */
+  #dbBox {
+    display: none;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: #6b7a88;
+    background: rgba(10, 13, 17, 0.7);
+    border: 1px solid rgba(110, 130, 150, 0.25);
+    border-radius: 4px;
+    padding: 7px 10px;
+  }
+
+  #dbBox.show { display: flex; }
+
+  .dbTop {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+
+  #dbValue {
+    font-size: 14px;
+    color: #93a4b3;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dbBar {
+    height: 4px;
+    background: rgba(110, 130, 150, 0.18);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  #dbFill {
+    height: 100%;
+    width: 0%;
+    background: #6f9a7a;
+    border-radius: 2px;
+    transition: width 0.12s linear, background 0.25s;
+  }
+
+  .dbHint {
+    font-size: 10px;
+    color: #4b5865;
+  }
 
   #recList {
     display: flex;
@@ -189,7 +237,10 @@
       <option value="ocean">海浪</option>
       <option value="wind">微风</option>
       <option value="brown">沉闷底噪</option>
+      <option value="custom">自定义音频</option>
     </select>
+    <button id="uploadBtn">上传音频</button>
+    <input id="audioFile" type="file" accept="audio/*" hidden>
     <input id="volume" type="range" min="0" max="1" step="0.01" value="0.4" aria-label="音量">
     <button id="soundBtn">开启雨声</button>
     <button id="fullBtn">全屏</button>
@@ -197,12 +248,25 @@
 
   <div id="recPanel">
     <div id="recStatus">未录音</div>
+
+    <div id="dbBox">
+      <div class="dbTop">
+        <span>环境音量</span>
+        <span id="dbValue">-- dB</span>
+      </div>
+      <div class="dbBar"><div id="dbFill"></div></div>
+      <div class="dbHint">估算值，仅供比较安静程度</div>
+    </div>
+
     <div class="recBtns">
       <button id="recBtn">开始录音</button>
       <label class="chk"><input type="checkbox" id="autoRec"> 自动录音</label>
+      <label class="chk"><input type="checkbox" id="recEnhance"> 降噪/自动增益</label>
     </div>
     <div id="recList"></div>
   </div>
+
+  <audio id="customAudio" loop preload="auto" style="display:none"></audio>
 
 <script>
 (() => {
@@ -230,13 +294,17 @@
   const soundSelect = document.getElementById('soundSelect');
   const soundBtn = document.getElementById('soundBtn');
   const volumeEl = document.getElementById('volume');
+  const uploadBtn = document.getElementById('uploadBtn');
+  const audioFile = document.getElementById('audioFile');
+  const customAudioEl = document.getElementById('customAudio');
 
   const LABELS = {
     rain: '雨声',
     stream: '溪流',
     ocean: '海浪',
     wind: '微风',
-    brown: '沉闷底噪'
+    brown: '沉闷底噪',
+    custom: '自定义音频'
   };
 
   function getCtx() {
@@ -472,23 +540,71 @@
     brown: buildBrown
   };
 
+  /* ---------- 自定义音频 ---------- */
+  let customAudioUrl = null;
+  let customFileName = '';
+  let customMediaSource = null;
+
+  function targetGainValue() {
+    const base = parseFloat(volumeEl.value);
+    return active && active.isCustom ? base * 0.85 : base * 0.65;
+  }
+
   /* ---------- 播放控制 ---------- */
   function updateButton() {
     if (playing) {
       soundBtn.textContent = '停止背景音';
+      return;
+    }
+    if (soundSelect.value === 'custom') {
+      soundBtn.textContent = customAudioUrl ? '开启自定义音频' : '上传音频';
     } else {
-      soundBtn.textContent = '开启' + LABELS[soundSelect.value];
+      soundBtn.textContent = '开启' + (LABELS[soundSelect.value] || '背景音');
     }
   }
 
   function startSound(type) {
     const ac = getCtx();
+    clearTimeout(stopTimer);
+
+    if (type === 'custom') {
+      if (!customAudioUrl) return;
+
+      const out = ac.createGain();
+      out.gain.value = 0;
+      out.connect(ac.destination);
+
+      if (!customMediaSource) {
+        customMediaSource = ac.createMediaElementSource(customAudioEl);
+      } else {
+        try { customMediaSource.disconnect(); } catch (e) {}
+      }
+      customMediaSource.connect(out);
+
+      customAudioEl.loop = true;
+      try { customAudioEl.currentTime = 0; } catch (e) {}
+      const p = customAudioEl.play();
+      if (p && p.catch) p.catch(() => {});
+
+      active = { master: out, sources: [], nodes: [], isCustom: true };
+      playing = true;
+      playRequested = true;
+
+      const target = parseFloat(volumeEl.value) * 0.85;
+      const t = ac.currentTime;
+      out.gain.setValueAtTime(0, t);
+      out.gain.linearRampToValueAtTime(target, t + 1.2);
+
+      updateButton();
+      return;
+    }
+
     const out = ac.createGain();
     out.gain.value = 0;
     out.connect(ac.destination);
 
     const built = BUILDERS[type](ac, out);
-    active = { master: out, sources: built.sources, nodes: built.nodes };
+    active = { master: out, sources: built.sources, nodes: built.nodes, isCustom: false };
     playing = true;
     playRequested = true;
 
@@ -520,9 +636,16 @@
 
     clearTimeout(stopTimer);
     stopTimer = setTimeout(() => {
-      a.sources.forEach(s => { try { s.stop(); } catch (e) {} });
-      a.nodes.forEach(n => { try { n.disconnect(); } catch (e) {} });
-      try { a.master.disconnect(); } catch (e) {}
+      if (a.isCustom) {
+        if (!active) {
+          try { customAudioEl.pause(); } catch (e) {}
+        }
+        try { a.master.disconnect(); } catch (e) {}
+      } else {
+        a.sources.forEach(s => { try { s.stop(); } catch (e) {} });
+        a.nodes.forEach(n => { try { n.disconnect(); } catch (e) {} });
+        try { a.master.disconnect(); } catch (e) {}
+      }
       updateButton();
       cb && cb();
     }, fade * 1000 + 80);
@@ -531,6 +654,12 @@
   }
 
   soundSelect.addEventListener('change', () => {
+    if (soundSelect.value === 'custom' && !customAudioUrl) {
+      updateButton();
+      if (playing) stopSound(0.35);
+      audioFile.click();
+      return;
+    }
     updateButton();
     if (playing) {
       stopSound(0.35, () => {
@@ -539,23 +668,66 @@
     }
   });
 
-  volumeEl.addEventListener('input', () => {
-    if (!active || !ctx) return;
-    const target = parseFloat(volumeEl.value) * 0.65;
-    active.master.gain.setTargetAtTime(target, ctx.currentTime, 0.12);
+  uploadBtn.addEventListener('click', () => audioFile.click());
+
+  audioFile.addEventListener('change', () => {
+    const file = audioFile.files && audioFile.files[0];
+    if (!file) return;
+
+    if (customAudioUrl) {
+      URL.revokeObjectURL(customAudioUrl);
+    }
+    customAudioUrl = URL.createObjectURL(file);
+    customFileName = file.name;
+    customAudioEl.src = customAudioUrl;
+
+    const opt = soundSelect.querySelector('option[value="custom"]');
+    if (opt) {
+      const shortName = file.name.length > 12 ? file.name.slice(0, 10) + '…' : file.name;
+      opt.textContent = '自定义：' + shortName;
+    }
+    soundSelect.value = 'custom';
+
+    if (playing) {
+      stopSound(0.35, () => {
+        playRequested = true;
+        startSound('custom');
+      });
+    } else {
+      playRequested = true;
+      startSound('custom');
+    }
+
+    audioFile.value = '';
   });
 
-  /* ---------- 录音 ---------- */
+  volumeEl.addEventListener('input', () => {
+    if (!active || !ctx) return;
+    active.master.gain.setTargetAtTime(targetGainValue(), ctx.currentTime, 0.12);
+  });
+
+  /* ---------- 录音 + 分贝 ---------- */
   const recBtn = document.getElementById('recBtn');
   const autoRec = document.getElementById('autoRec');
+  const recEnhance = document.getElementById('recEnhance');
   const recStatus = document.getElementById('recStatus');
   const recList = document.getElementById('recList');
+
+  const dbBox = document.getElementById('dbBox');
+  const dbValue = document.getElementById('dbValue');
+  const dbFill = document.getElementById('dbFill');
 
   let mediaStream = null;
   let recorder = null;
   let recChunks = [];
   let recStartTime = 0;
   let recTimer = null;
+
+  let analyser = null;
+  let analyserSource = null;
+  let dbRaf = null;
+  let dbSmooth = 40;
+  let dbLastPaint = 0;
 
   function pickMime() {
     if (!window.MediaRecorder) return null;
@@ -577,15 +749,110 @@
     setRecStatus('录音中 ' + pad(Math.floor(s / 60)) + ':' + pad(s % 60), true);
   }
 
+  function showDb(show) {
+    dbBox.classList.toggle('show', !!show);
+    if (!show) {
+      dbValue.textContent = '-- dB';
+      dbFill.style.width = '0%';
+      dbFill.style.background = '#6f9a7a';
+    }
+  }
+
+  function startDbMeter(stream) {
+    const ac = getCtx();
+    try {
+      analyserSource = ac.createMediaStreamSource(stream);
+      analyser = ac.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0.8;
+
+      analyserSource.connect(analyser);
+    } catch (e) {
+      analyser = null;
+      analyserSource = null;
+      return;
+    }
+
+    const data = new Float32Array(analyser.fftSize);
+    dbSmooth = 40;
+    dbLastPaint = 0;
+    showDb(true);
+
+    const loop = (ts) => {
+      if (!analyser) return;
+
+      analyser.getFloatTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        sum += data[i] * data[i];
+      }
+      const rms = Math.sqrt(sum / data.length) || 1e-8;
+      const dbFS = 20 * Math.log10(rms);
+
+      let approx = dbFS + 95;
+      if (approx < 30) approx = 30;
+      if (approx > 110) approx = 110;
+
+      dbSmooth += (approx - dbSmooth) * 0.18;
+
+      if (ts - dbLastPaint > 120) {
+        dbLastPaint = ts;
+        const shown = Math.round(dbSmooth);
+        dbValue.textContent = shown + ' dB';
+
+        const pct = Math.max(0, Math.min(100, ((dbSmooth - 30) / 70) * 100));
+        dbFill.style.width = pct.toFixed(1) + '%';
+
+        if (dbSmooth < 55) {
+          dbFill.style.background = '#6f9a7a';
+        } else if (dbSmooth < 75) {
+          dbFill.style.background = '#b7a06a';
+        } else {
+          dbFill.style.background = '#b86f6f';
+        }
+      }
+
+      dbRaf = requestAnimationFrame(loop);
+    };
+
+    dbRaf = requestAnimationFrame(loop);
+  }
+
+  function stopDbMeter() {
+    if (dbRaf) {
+      cancelAnimationFrame(dbRaf);
+      dbRaf = null;
+    }
+    if (analyserSource) {
+      try { analyserSource.disconnect(); } catch (e) {}
+      analyserSource = null;
+    }
+    if (analyser) {
+      try { analyser.disconnect(); } catch (e) {}
+      analyser = null;
+    }
+    showDb(false);
+  }
+
   async function startRecording() {
     if (recorder) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setRecStatus('此浏览器不支持录音');
       return;
     }
+
     setRecStatus('请求麦克风…');
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const enhance = recEnhance.checked;
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: enhance,
+          autoGainControl: enhance,
+          channelCount: 1,
+          sampleRate: { ideal: 48000 }
+        }
+      });
     } catch (e) {
       setRecStatus('无法访问麦克风（请允许权限）');
       return;
@@ -593,12 +860,16 @@
 
     const mime = pickMime();
     try {
-      recorder = mime === null
-        ? new MediaRecorder(mediaStream)
-        : new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+      recorder = new MediaRecorder(mediaStream, {
+        mimeType: mime || undefined,
+        audioBitsPerSecond: 192000
+      });
     } catch (e) {
-      try { recorder = new MediaRecorder(mediaStream); }
-      catch (e2) {
+      try {
+        recorder = mime === null
+          ? new MediaRecorder(mediaStream)
+          : new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+      } catch (e2) {
         setRecStatus('此浏览器无法录音');
         mediaStream.getTracks().forEach(t => t.stop());
         mediaStream = null;
@@ -608,19 +879,27 @@
 
     recChunks = [];
     const localRec = recorder;
+    const localStream = mediaStream;
+
+    startDbMeter(localStream);
+
     localRec.ondataavailable = e => {
       if (e.data && e.data.size) recChunks.push(e.data);
     };
+
     localRec.onstop = () => {
       const type = localRec.mimeType || 'audio/webm';
       const blob = new Blob(recChunks, { type });
       recChunks = [];
       const dur = (Date.now() - recStartTime) / 1000;
 
+      stopDbMeter();
+
       if (mediaStream) {
         mediaStream.getTracks().forEach(t => t.stop());
         mediaStream = null;
       }
+
       clearInterval(recTimer);
       recTimer = null;
       recorder = null;
@@ -632,7 +911,7 @@
     };
 
     recStartTime = Date.now();
-    localRec.start(1000);
+    localRec.start();
     recBtn.textContent = '停止录音';
     recTimer = setInterval(updateRecStatus, 250);
     updateRecStatus();
@@ -683,17 +962,22 @@
     else startRecording();
   });
 
-  /* ---------- 背景音按钮（同时联动自动录音） ---------- */
   soundBtn.addEventListener('click', () => {
     if (playing) {
       playRequested = false;
       stopSound(0.5);
       if (autoRec.checked && recorder) stopRecording();
-    } else {
-      playRequested = true;
-      startSound(soundSelect.value);
-      if (autoRec.checked && !recorder) startRecording();
+      return;
     }
+
+    if (soundSelect.value === 'custom' && !customAudioUrl) {
+      audioFile.click();
+      return;
+    }
+
+    playRequested = true;
+    startSound(soundSelect.value);
+    if (autoRec.checked && !recorder) startRecording();
   });
 
   /* ---------- 全屏 ---------- */
